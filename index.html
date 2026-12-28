@@ -268,7 +268,7 @@
       width: 9px;
       height: 9px;
       border-radius: 50%;
-      background: var(--purple-main);
+      background: var(--green);
       flex-shrink: 0;
     }
 
@@ -676,7 +676,7 @@
       </button>
       <button class="nav-btn" id="modeGroupBtn" onclick="setMode('group')">
         <span>👑 Групповой штурм</span>
-        <span class="pill-count" id="workersBadge">0 + 1</span>
+        <span class="pill-count" id="workersBadge">5 + 1</span>
       </button>
     </div>
 
@@ -693,8 +693,8 @@
       <label for="singleModelSelect">Модель для Обычного чата</label>
       <select id="singleModelSelect"></select>
 
-      <button class="check-btn" onclick="fetchModels()">🔄 Проверить модели</button>
-      <div id="apiStatus" style="font-size: 11px; color: var(--text-muted);">Вставь ключ и нажми проверку</div>
+      <button class="check-btn" onclick="fetchModels()">🔄 Обновить список с сервера</button>
+      <div id="apiStatus" style="font-size: 11px; color: var(--green);">✅ База моделей загружена</div>
     </div>
   </aside>
 
@@ -745,51 +745,34 @@
         chatUrl: 'https://openrouter.ai',
         placeholder: 'sk-or-v1-...',
         label: 'OpenRouter API Ключ',
-        storageKey: 'max_ai_or_key'
+        storageKey: 'max_ai_or_key',
+        fallbackModels: [
+          'z-ai/glm-5.3:free',
+          'nvidia/nemotron-3-ultra-550b-a55b:free',
+          'deepseek/deepseek-r1:free',
+          'recursive/flint-v1.1:free',
+          'qwen/qwen-2.5-coder-32b-instruct:free',
+          'deepseek/deepseek-chat:free',
+          'google/gemma-4-31b-it:free',
+          'openrouter/free'
+        ]
       },
       groq: {
         modelsUrl: 'https://groq.com',
         chatUrl: 'https://groq.com',
         placeholder: 'gsk_...',
         label: 'Groq API Ключ',
-        storageKey: 'max_ai_groq_key'
+        storageKey: 'max_ai_groq_key',
+        fallbackModels: [
+          'llama-3.3-70b-versatile',
+          'deepseek-r1-distill-llama-70b',
+          'qwen/qwen3-32b',
+          'meta-llama/llama-4-maverick-17b-128e-instruct',
+          'llama-3.1-8b-instant',
+          'gemma2-9b-it'
+        ]
       }
     };
-
-    function toggleSidebar(open) {
-      document.getElementById('sidebar').classList.toggle('open', open);
-      document.getElementById('overlay').classList.toggle('open', open);
-    }
-
-    function loadSavedProvider() {
-      const savedProv = localStorage.getItem('max_ai_provider') || 'openrouter';
-      providerSelect.value = savedProv;
-      updateProviderUI();
-    }
-
-    function updateProviderUI() {
-      const cfg = PROVIDERS[providerSelect.value];
-      keyLabel.textContent = cfg.label;
-      apiKeyInput.placeholder = cfg.placeholder;
-      apiKeyInput.value = localStorage.getItem(cfg.storageKey) || '';
-    }
-
-    function onProviderChange() {
-      localStorage.setItem('max_ai_provider', providerSelect.value);
-      bossModel = '';
-      workerModels.clear();
-      availableModels = [];
-      renderSelect();
-      renderCatalog();
-      updateTeamSummary();
-      updateProviderUI();
-      if (apiKeyInput.value.trim()) fetchModels();
-    }
-
-    apiKeyInput.addEventListener('input', () => {
-      const cfg = PROVIDERS[providerSelect.value];
-      localStorage.setItem(cfg.storageKey, apiKeyInput.value.trim());
-    });
 
     const MODEL_META = {
       'openrouter/free': { rating: '4.9', role: 'Умный автовыбор • Подбирает лучшую свободную модель' },
@@ -811,6 +794,56 @@
     let currentMode = 'chat';
     let chatHistory = [];
 
+    function toggleSidebar(open) {
+      document.getElementById('sidebar').classList.toggle('open', open);
+      document.getElementById('overlay').classList.toggle('open', open);
+    }
+
+    function applyModelsList(list) {
+      list.sort((a, b) => parseFloat(getMeta(b).rating) - parseFloat(getMeta(a).rating));
+      availableModels = list;
+      document.getElementById('modelsCount').textContent = availableModels.length;
+
+      if (!bossModel || !availableModels.includes(bossModel)) {
+        bossModel = availableModels[0] || '';
+      }
+      if (workerModels.size === 0 && availableModels.length > 1) {
+        availableModels.slice(1, 6).forEach(m => workerModels.add(m));
+      }
+
+      renderSelect();
+      renderCatalog();
+      updateTeamSummary();
+    }
+
+    function loadSavedProvider() {
+      const savedProv = localStorage.getItem('max_ai_provider') || 'openrouter';
+      providerSelect.value = savedProv;
+      updateProviderUI();
+      applyModelsList([...PROVIDERS[savedProv].fallbackModels]);
+    }
+
+    function updateProviderUI() {
+      const cfg = PROVIDERS[providerSelect.value];
+      keyLabel.textContent = cfg.label;
+      apiKeyInput.placeholder = cfg.placeholder;
+      apiKeyInput.value = localStorage.getItem(cfg.storageKey) || '';
+    }
+
+    function onProviderChange() {
+      localStorage.setItem('max_ai_provider', providerSelect.value);
+      bossModel = '';
+      workerModels.clear();
+      updateProviderUI();
+      applyModelsList([...PROVIDERS[providerSelect.value].fallbackModels]);
+      if (apiKeyInput.value.trim()) fetchModels();
+    }
+
+    apiKeyInput.addEventListener('input', () => {
+      const cfg = PROVIDERS[providerSelect.value];
+      localStorage.setItem(cfg.storageKey, apiKeyInput.value.trim());
+    });
+
     function getMeta(id) {
       if (MODEL_META[id]) return MODEL_META[id];
       const l = id.toLowerCase();
@@ -830,13 +863,7 @@
       const statusEl = document.getElementById('apiStatus');
       const dotEl = document.getElementById('statusDot');
 
-      if (!key && prov === 'groq') {
-        statusEl.textContent = 'Вставь ключ Groq!';
-        dotEl.style.background = 'var(--red)';
-        return;
-      }
-
-      statusEl.textContent = 'Загружаю список моделей...';
+      statusEl.textContent = 'Обновляю список моделей...';
       try {
         const headers = {};
         if (key) headers['Authorization'] = `Bearer ${key}`;
@@ -857,28 +884,15 @@
           });
         }
 
-        list.sort((a, b) => parseFloat(getMeta(b).rating) - parseFloat(getMeta(a).rating));
-        availableModels = list;
-        document.getElementById('modelsCount').textContent = availableModels.length;
-
-        if (!bossModel || !availableModels.includes(bossModel)) {
-          bossModel = availableModels[0] || '';
+        if (list.length > 0) {
+          applyModelsList(list);
+          statusEl.textContent = `✅ Загружено с сервера: ${list.length}`;
+          statusEl.style.color = 'var(--green)';
+          dotEl.style.background = 'var(--green)';
         }
-        if (workerModels.size === 0 && availableModels.length > 1) {
-          availableModels.slice(1, 6).forEach(m => workerModels.add(m));
-        }
-
-        renderSelect();
-        renderCatalog();
-        updateTeamSummary();
-
-        statusEl.textContent = `✅ Доступно бесплатных моделей: ${availableModels.length}`;
-        statusEl.style.color = 'var(--green)';
-        dotEl.style.background = 'var(--green)';
       } catch (err) {
-        statusEl.textContent = `❌ Ошибка: ${err.message}`;
-        statusEl.style.color = 'var(--red)';
-        dotEl.style.background = 'var(--red)';
+        statusEl.textContent = `⚠️ Используется встроенный список (${availableModels.length})`;
+        statusEl.style.color = 'var(--gold)';
       }
     }
 
@@ -1030,7 +1044,7 @@
         'Content-Type': 'application/json'
       };
       if (prov === 'openrouter') {
-        headers['HTTP-Referer'] = window.location.href;
+        headers['HTTP-Referer'] = window.location.origin;
         headers['X-Title'] = 'MAX_AI Studio';
       }
 
@@ -1065,7 +1079,6 @@
       try {
         if (currentMode === 'chat') {
           const model = document.getElementById('singleModelSelect').value;
-          if (!model) throw new Error('Сначала нажми «Проверить модели» в левой панели!');
           chatHistory.push({ role: 'user', content: text });
           const bubble = addBubble('ai', 'Думаю...');
           const reply = await callAPI(model, [
